@@ -1,4 +1,3 @@
-# Main model. Standard fine-tuning defaults -- NOT yet tuned (no GPU / Hub access in the authoring sandbox).
 backbone: ai-forever/ruBert-base
 epochs: 4
 lr: 3.0e-5

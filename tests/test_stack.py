@@ -16,7 +16,7 @@ def test_dialog_level_features():
     S = build_features([a, b], ds).set_index("key")
     assert S.loc["a", "zm_rank"] == 1 and S.loc["b", "zm_rank"] == 2
     assert S.loc["a", "gap_to_best"] == 0 and S.loc["b", "gap_to_best"] < 0
-    assert S.loc["a", "gap_next"] > 0 > S.loc["b", "gap_next"]  # favourite leads; runner-up trails
+    assert S.loc["a", "gap_next"] > 0 > S.loc["b", "gap_next"]
     assert S.loc["b", "log_ratio_to_fav"] > 0 > S.loc["a", "log_ratio_to_fav"] or S.loc["a", "log_ratio_to_fav"] == 0
     assert S.loc["c", "vert=Services"] == 1 and S.loc["c", "n_cands"] == 1
     assert not {"key", "chat_id", "text"} & set(feature_columns(S.reset_index()))

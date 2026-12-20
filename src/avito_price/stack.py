@@ -1,16 +1,7 @@
-"""Second-level model: sees the *whole dialog's* first-stage scores, not one candidate at a time.
-
-Stage 1 (GBDT, char-LR, later ruBERT) scores each candidate in isolation. Stage 2 adds dialog-level context:
-how far the best candidate leads the runner-up, how many plausible prices the dialog holds, whether a candidate
-is larger/smaller than the model's favourite, and per-vertical behaviour. It is trained on out-of-fold stage-1
-scores, so it never sees a score the stage-1 model produced on its own training data.
-"""
-from __future__ import annotations
-
 import numpy as np
 import pandas as pd
 
-from .data import VERTICALS, Dialog
+from .data import VERTICALS
 from .decode import PROB_COLS
 
 
@@ -19,7 +10,7 @@ def _logit(p, eps=1e-5):
     return np.log(p / (1 - p))
 
 
-def build_features(frames: list[pd.DataFrame], dialogs: list[Dialog]) -> pd.DataFrame:
+def build_features(frames, dialogs):
     base = frames[0][["key", "chat_id", "text", "value"]].copy()
     names = []
     for i, f in enumerate(frames):
@@ -42,7 +33,7 @@ def build_features(frames: list[pd.DataFrame], dialogs: list[Dialog]) -> pd.Data
     second = srt.groupby("chat_id", sort=False)["zm"].apply(lambda s: s.iloc[1] if len(s) > 1 else -12.0)
     base["zm_2nd"] = base["chat_id"].map(second)
     is_best = base["zm_rank"] == 1
-    base["gap_to_best"] = base["zm"] - base["zm_max"]  # 0 for the favourite
+    base["gap_to_best"] = base["zm"] - base["zm_max"]
     base["gap_next"] = np.where(is_best, base["zm"] - base["zm_2nd"], base["zm"] - base["zm_max"])
     p = 1 / (1 + np.exp(-base["zm"]))
     base["n_p_gt_half"] = p.groupby(base["chat_id"]).transform(lambda s: (s > 0.5).sum())
@@ -62,18 +53,17 @@ def build_features(frames: list[pd.DataFrame], dialogs: list[Dialog]) -> pd.Data
 FEATURE_EXCLUDE = {"key", "chat_id", "text"}
 
 
-def feature_columns(df: pd.DataFrame) -> list[str]:
+def feature_columns(df):
     return [c for c in df.columns if c not in FEATURE_EXCLUDE]
 
 
-def to_prob_frame(df: pd.DataFrame, prob) -> pd.DataFrame:
+def to_prob_frame(df, prob):
     out = df[["key", "chat_id", "text", "value"]].copy()
     out["prob"] = np.asarray(prob, dtype=float)
     return out[PROB_COLS]
 
 
-def dense_frame(dialogs: list[Dialog]) -> pd.DataFrame:
-    """Original per-candidate dense features (span style, position, seller-number relations ...), prefixed f_."""
+def dense_frame(dialogs):
     from .features import FeatureBuilder
 
     fb = FeatureBuilder(3)
@@ -87,6 +77,6 @@ STAGE2_PARAMS = dict(objective="binary", n_estimators=500, learning_rate=0.02, n
                      subsample=0.8, subsample_freq=1, colsample_bytree=0.6, reg_lambda=3.0, verbose=-1, n_jobs=1)
 
 
-def assemble(frames: list[pd.DataFrame], dialogs: list[Dialog], dense: bool = True) -> pd.DataFrame:
+def assemble(frames, dialogs, dense=True):
     S = build_features(frames, dialogs)
     return S.merge(dense_frame(dialogs), on="key", how="left") if dense else S

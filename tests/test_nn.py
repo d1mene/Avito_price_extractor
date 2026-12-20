@@ -3,7 +3,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("transformers")
 
-from avito_price.transformer.model import group_logsumexp, joint_loss  # noqa: E402
+from avito_price.transformer.model import group_logsumexp, joint_loss
 
 
 def test_group_logsumexp_matches_manual():
@@ -20,7 +20,6 @@ def test_listwise_loss_prefers_correct_winner():
     good = joint_loss(torch.tensor([-2.0, 3.0, -2.0]), labels, idx, 1)
     bad = joint_loss(torch.tensor([3.0, -2.0, -2.0]), labels, idx, 1)
     assert good < bad
-    # listwise term alone is ranking-only: shifting all logits of a group leaves it unchanged
     a = joint_loss(torch.tensor([0.0, 1.0, 0.0]), labels, idx, 1, pos_weight=1.0) - joint_loss(torch.tensor([0.0, 1.0, 0.0]), labels, idx, 1, list_weight=0.0)
     b = joint_loss(torch.tensor([5.0, 6.0, 5.0]), labels, idx, 1, pos_weight=1.0) - joint_loss(torch.tensor([5.0, 6.0, 5.0]), labels, idx, 1, list_weight=0.0)
     assert abs(a.item() - b.item()) < 1e-5
@@ -34,12 +33,11 @@ def test_all_negative_group_gets_only_bce_and_gradients_flow():
 
 
 def test_end_to_end_smoke_with_tiny_backbone(tmp_path):
-    """Whole pipeline (tokenise -> train -> eval -> dump probs) on a random tiny BERT, offline."""
     import random
 
     import pandas as pd
 
-    from avito_price.data import Dialog, Message, load_dialogs
+    from avito_price.data import load_dialogs
     from avito_price.transformer.config import NNConfig
     from avito_price.transformer.tiny import make_tiny_backbone
     from avito_price.transformer.train import run
@@ -66,7 +64,7 @@ def test_end_to_end_smoke_with_tiny_backbone(tmp_path):
     res = run(cfg, str(tmp_path / "train.csv"), str(tmp_path / "val.csv"), str(tmp_path / "test.csv"), str(tmp_path / "run"))
 
     losses = [h["train_loss"] for h in res["history"]]
-    assert losses[-1] < losses[0]  # it learns
+    assert losses[-1] < losses[0]
     for f in ["val_probs.csv", "test_probs.csv", "best.pt", "metrics.json"]:
         assert (tmp_path / "run" / f).exists()
     p = pd.read_csv(tmp_path / "run" / "test_probs.csv", dtype={"chat_id": str})

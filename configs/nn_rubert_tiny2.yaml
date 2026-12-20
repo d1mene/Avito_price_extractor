@@ -1,4 +1,3 @@
-# Fast iteration / CPU. ~29M params.
 backbone: cointegrated/rubert-tiny2
 epochs: 8
 lr: 1.0e-4

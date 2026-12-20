@@ -10,15 +10,15 @@ def frame(rows):
 
 def test_argmax_tiebreak_and_threshold():
     p = frame([("a", "1", "10", 10.0, 0.7), ("b", "1", "12", 12.0, 0.7), ("c", "2", "5", 5.0, 0.3)])
-    assert best_per_dialog(p).at["1", "text"] == "12"  # tie -> higher value
+    assert best_per_dialog(p).at["1", "text"] == "12"
     ds = [Dialog("1", "Goods", [], "12"), Dialog("2", "Goods", [], "NONE"), Dialog("3", "Goods", [], "NONE")]
     out = decode(ds, p, 0.5)
-    assert out == {"1": "12", "2": "NONE", "3": "NONE"}  # dialog without candidates -> NONE
+    assert out == {"1": "12", "2": "NONE", "3": "NONE"}
 
 
 def test_tuned_threshold_separates_classes():
     rows, ds = [], []
-    for i in range(20):  # true prices score high, number-noise scores low
+    for i in range(20):
         ds.append(Dialog(f"p{i}", "Transport", [], "1"))
         rows.append((f"p{i}", f"p{i}", "1", 1.0, 0.8 + 0.005 * i))
         ds.append(Dialog(f"n{i}", "Transport", [], "NONE"))

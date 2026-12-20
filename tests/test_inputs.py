@@ -19,11 +19,11 @@ def test_markers_meta_and_placeholders():
     cands = generate_candidates(d)
     assert [c.text for c in cands] == ["300₽", "350"]
     meta, ctx = build_pair(d, cands[1], cands)
-    assert f"{MARK_L} 350 {MARK_R}" in ctx and ctx.count(MARK_L) == 1  # exactly one marked candidate
+    assert f"{MARK_L} 350 {MARK_R}" in ctx and ctx.count(MARK_L) == 1
     assert "ранг по величине: 1/2" in meta and "последняя цена продавца: 600" in meta
-    assert "[имя]" in ctx and "PERSON_NAME" not in ctx  # placeholder normalised
-    assert "[эмодзи]" in ctx and "uD83D" not in ctx  # emoji escape normalised
-    assert "Продавец: Нет, 600" in ctx and "Продавец: Ладно" in ctx  # before + after context
+    assert "[имя]" in ctx and "PERSON_NAME" not in ctx
+    assert "[эмодзи]" in ctx and "uD83D" not in ctx
+    assert "Продавец: Нет, 600" in ctx and "Продавец: Ладно" in ctx
 
 
 def test_long_message_is_cropped_around_span():
@@ -35,13 +35,13 @@ def test_long_message_is_cropped_around_span():
 
 def test_groups_and_labels_and_subsample():
     gs = build_groups([dialog(), Dialog("9", "Goods", [Message(False, "привет")], "NONE")])
-    assert len(gs) == 1  # dialog without candidates is skipped
+    assert len(gs) == 1
     assert gs[0].labels == [0, 1]
     rng = random.Random(0)
     big = gs[0]
-    big.cands = big.cands + big.cands[:1] * 30; big.labels = [0] * 31 + [1]  # 31 negatives, 1 positive
+    big.cands = big.cands + big.cands[:1] * 30; big.labels = [0] * 31 + [1]
     idx = subsample(big, 6, rng)
-    assert len(idx) == 6 and 31 in idx  # cap respected, the positive is always kept
+    assert len(idx) == 6 and 31 in idx
 
 
 def test_clean():

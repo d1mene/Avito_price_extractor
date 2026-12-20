@@ -1,4 +1,3 @@
-"""Dialog loading and answer-file I/O."""
 from __future__ import annotations
 
 import csv
@@ -14,28 +13,27 @@ NONE = "NONE"
 
 @dataclass(frozen=True)
 class Message:
-    side: bool  # False = buyer, True = seller (as in the task statement)
+    side: bool
     text: str
 
 
 @dataclass
 class Dialog:
-    chat_id: str  # always a string: ids may carry leading zeros
+    chat_id: str
     vertical: str
     messages: list[Message] = field(default_factory=list)
-    target: str | None = None  # None on test; "NONE" when there is no buyer price
+    target: str | None = None
 
     @property
-    def has_price(self) -> bool:
+    def has_price(self):
         return self.target not in (None, NONE)
 
 
-def parse_payload(payload: str) -> list[Message]:
+def parse_payload(payload):
     return [Message(bool(m.get("side")), str(m.get("text") or "")) for m in json.loads(payload)]
 
 
-def load_dialogs(path: str | Path) -> list[Dialog]:
-    # keep_default_na=False: the literal "NONE" (and ids like "007") must survive untouched.
+def load_dialogs(path):
     df = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8")
     missing = {"chat_id", "vertical", "payload"} - set(df.columns)
     if missing:
@@ -48,10 +46,8 @@ def load_dialogs(path: str | Path) -> list[Dialog]:
     return _dedupe(dialogs, path) if "target" in df.columns else dialogs
 
 
-def _dedupe(dialogs: list[Dialog], path) -> list[Dialog]:
-    """train.csv contains a few chat_ids twice (identical payload, sometimes conflicting labels).
-    Keep one per id, preferring the priced label: ids must be unique for candidate keys and OOF folds."""
-    best: dict[str, Dialog] = {}
+def _dedupe(dialogs, path):
+    best = {}
     for d in dialogs:
         old = best.get(d.chat_id)
         if old is None or (not old.has_price and d.has_price):
@@ -61,8 +57,7 @@ def _dedupe(dialogs: list[Dialog], path) -> list[Dialog]:
     return list(best.values())
 
 
-def write_answer(preds: dict[str, str], dialogs: list[Dialog], path: str | Path) -> None:
-    """One row per test chat_id; missing predictions default to NONE. csv quotes '12,5к' for us."""
+def write_answer(preds, dialogs, path):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
@@ -73,9 +68,8 @@ def write_answer(preds: dict[str, str], dialogs: list[Dialog], path: str | Path)
             w.writerow([d.chat_id, val if val and val.strip() else NONE])
 
 
-def validate_answer(path: str | Path, dialogs: list[Dialog]) -> list[str]:
-    """Re-read the file the way the grader will and return a list of problems (empty = OK)."""
-    problems: list[str] = []
+def validate_answer(path, dialogs):
+    problems = []
     with Path(path).open("r", encoding="utf-8", newline="") as f:
         rows = list(csv.reader(f))
     if not rows or rows[0] != ["chat_id", "target_price"]:

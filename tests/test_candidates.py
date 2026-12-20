@@ -11,7 +11,7 @@ def texts(s):
 @pytest.mark.parametrize(
     "text,expected",
     [
-        ("За 12 тысяч заберу.", ["12 тысяч"]),  # sentence-final dot is not part of the span
+        ("За 12 тысяч заберу.", ["12 тысяч"]),
         ("Ну максимум 13 тысяч.", ["13 тысяч"]),
         ("Могу за 14.", ["14"]),
         ("Возьму за 55к", ["55к"]),
@@ -41,9 +41,9 @@ def test_price_spans(text, expected):
         "Завтра в 12:30",
         "с 31.12.2025 свободно",
         "позвоните +7 999 123 45 67",
-        "привет \\uD83E\\uDEF6",  # literal emoji escape carries digits (83, 06, ...)
+        "привет \\uD83E\\uDEF6",
         "<PERSON_NAME-#0> здравствуйте <URL-#1>",
-        "спасибо тысяч",  # lone plural multiplier is not a price
+        "спасибо тысяч",
     ],
 )
 def test_non_price_text_yields_nothing(text):
@@ -62,7 +62,7 @@ def test_real_data_formats(text, expected):
 
 def test_dotted_abbreviation_emits_both_variants():
     assert texts("отдам за 600т.р.") == ["600т.р", "600т.р."]
-    assert texts("за 5 тыс.") == ["5 тыс", "5 тыс."]  # both variants offered; the model picks
+    assert texts("за 5 тыс.") == ["5 тыс", "5 тыс."]
 
 
 def test_spaced_single_letter_unit_is_not_a_preposition():

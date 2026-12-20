@@ -9,4 +9,4 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install numpy pandas scipy scikit-learn lightgbm pyyaml pytest
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install transformers tokenizers
-      - run: pytest -q   # includes the offline end-to-end transformer smoke test (tiny random BERT)
+      - run: pytest -q

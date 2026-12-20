@@ -1,9 +1,3 @@
-"""Train / select / dump candidate probabilities for a transformer run.
-
-Outputs in <out>/: val_probs.csv, test_probs.csv (at the best epoch), best.pt, tokenizer/, metrics.json
-"""
-from __future__ import annotations
-
 import json
 import math
 import random
@@ -18,34 +12,33 @@ from transformers import AutoTokenizer
 from ..data import load_dialogs
 from ..decode import decode, probs_frame, tune_thresholds
 from ..metric import macro_f1
-from .config import NNConfig
-from .data import Group, build_groups, subsample
+from .data import build_groups, subsample
 from .inputs import MARK_L, SPECIAL_TOKENS
 from .model import CandidateScorer, joint_loss, param_groups
 
 
-def seed_everything(seed: int) -> None:
+def seed_everything(seed):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
 
 
-def encode(tok, groups: list[Group], picks: list[tuple[int, int]], marker_id: int, max_len: int, device):
+def encode(tok, groups, picks, marker_id, max_len, device):
     enc = tok([groups[g].text_a[i] for g, i in picks], [groups[g].text_b[i] for g, i in picks],
               truncation="only_second", max_length=max_len, padding=True, return_tensors="pt")
     batch = {"input_ids": enc["input_ids"], "attention_mask": enc["attention_mask"],
-             "marker_pos": (enc["input_ids"] == marker_id).int().argmax(1)}  # 0 (=[CLS]) if cropped away
+             "marker_pos": (enc["input_ids"] == marker_id).int().argmax(1)}
     if "token_type_ids" in enc:
         batch["token_type_ids"] = enc["token_type_ids"]
     return {k: v.to(device) for k, v in batch.items()}
 
 
 @torch.no_grad()
-def predict_groups(model, tok, groups: list[Group], marker_id: int, cfg: NNConfig, device, use_amp: bool):
+def predict_groups(model, tok, groups, marker_id, cfg, device, use_amp):
     model.eval()
     picks = [(g, i) for g, grp in enumerate(groups) for i in range(len(grp.cands))]
-    probs: list[float] = []
+    probs = []
     for s in range(0, len(picks), cfg.eval_batch_size):
         b = encode(tok, groups, picks[s:s + cfg.eval_batch_size], marker_id, cfg.max_len, device)
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_amp):
@@ -53,7 +46,7 @@ def predict_groups(model, tok, groups: list[Group], marker_id: int, cfg: NNConfi
     return probs_frame([groups[g].cands[i] for g, i in picks], probs), picks
 
 
-def run(cfg: NNConfig, train_path: str, val_path: str, test_path: str | None, out_dir: str) -> dict:
+def run(cfg, train_path, val_path, test_path, out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     seed_everything(cfg.seed)
@@ -104,7 +97,7 @@ def run(cfg: NNConfig, train_path: str, val_path: str, test_path: str | None, ou
                 torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
                 opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
                 pending, step = 0, step + 1
-        if pending:  # flush a partial accumulation at epoch end
+        if pending:
             torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
             opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
 

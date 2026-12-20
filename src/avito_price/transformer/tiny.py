@@ -1,16 +1,8 @@
-"""Build a tiny *randomly initialised* BERT + WordPiece tokenizer from local text.
-
-Purpose: run the full transformer pipeline end-to-end (CI, laptops, no network) to verify the code path.
-It is NOT meant to produce good predictions -- use a real Russian backbone (ruBERT) for that.
-"""
-from __future__ import annotations
-
 from pathlib import Path
 
-from ..data import Dialog
 
 
-def make_tiny_backbone(dialogs: list[Dialog], out_dir: str, vocab_size: int = 3000, hidden: int = 64, layers: int = 2, heads: int = 2) -> str:
+def make_tiny_backbone(dialogs, out_dir, vocab_size=3000, hidden=64, layers=2, heads=2):
     from tokenizers import BertWordPieceTokenizer
     from transformers import BertConfig, BertModel, BertTokenizerFast
 

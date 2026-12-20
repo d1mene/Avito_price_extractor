@@ -1,6 +1,3 @@
-"""python -m avito_price.cli {recall,gbdt,nn,blend,analyze,tiny-backbone} ..."""
-from __future__ import annotations
-
 import argparse
 import json
 from pathlib import Path
@@ -88,7 +85,6 @@ def cmd_charlr(a):
 
 
 def cmd_scorer(a):
-    """Generic runner for scorers with fit()/predict(): val/test probs (+ refit on train+val) and 5-fold OOF."""
     from .gbdt import GBDTRankerScorer, cross_val_scorer
     from .wordlr import WordLRScorer
 
@@ -125,8 +121,6 @@ def cmd_nn(a):
 
 
 def cmd_blend(a):
-    """Weights + per-vertical thresholds are fitted on out-of-fold predictions over train+val when --oof is
-    given (every run needs oof_probs.csv; ~7x more positives than val alone, which matters for small verticals)."""
     if a.oof:
         fit_dialogs = load_dialogs(a.train) + load_dialogs(a.val)
         fv = [blend_mod.load_probs(r, "oof") for r in a.runs]
@@ -155,8 +149,6 @@ def cmd_blend(a):
 
 
 def cmd_stack(a):
-    """Stage 2: fit on out-of-fold stage-1 scores (+ dense candidate features), tune per-vertical tau on its own
-    out-of-fold predictions (same folds as stage 1), refit on everything, apply to the stage-1 *test* scores."""
     import lightgbm as lgb
     import numpy as np
     from sklearn.model_selection import StratifiedKFold
