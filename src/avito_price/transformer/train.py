@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
+from sklearn.model_selection import StratifiedKFold
 import torch
 from sklearn.metrics import average_precision_score
 from transformers import AutoTokenizer
@@ -121,3 +123,80 @@ def run(cfg, train_path, val_path, test_path, out_dir):
             rec["best"] = True
     (out / "metrics.json").write_text(json.dumps({"config": cfg.__dict__, "history": history}, ensure_ascii=False, indent=2))
     return {"history": history, "best": best}
+
+def _fit(cfg, g_tr, tok, marker_id, device, use_amp):
+    model = CandidateScorer(cfg.backbone, len(tok), cfg.dropout).to(device)
+    opt = torch.optim.AdamW(param_groups(model, cfg.lr, cfg.head_lr, cfg.layer_decay, cfg.weight_decay))
+    steps = max(1, math.ceil(len(g_tr) / (cfg.dialogs_per_batch * cfg.grad_accum))) * cfg.epochs
+    
+    warm = max(1, int(steps * cfg.warmup_ratio))
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: (s + 1) / warm if s < warm else max(0.0, (steps - s) / max(steps - warm, 1)))
+    
+    rng = random.Random(cfg.seed)
+    
+    for epoch in range(cfg.epochs):
+        model.train()
+        order = list(range(len(g_tr)))
+        rng.shuffle(order)
+        run_loss, n_b, pending, t0 = 0.0, 0, 0, time.time()
+        
+        for s in range(0, len(order), cfg.dialogs_per_batch):
+            batch_groups = [g_tr[i] for i in order[s:s + cfg.dialogs_per_batch]]
+            picks, gidx = [], []
+            for bi, g in enumerate(batch_groups):
+                for ci in subsample(g, cfg.max_cands_train, rng):
+                    picks.append((bi, ci))
+                    gidx.append(bi)
+            b = encode(tok, batch_groups, picks, marker_id, cfg.max_len, device)
+            labels = torch.tensor([batch_groups[g].labels[i] for g, i in picks], device=device)
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_amp):
+                logits = model(**b)
+            loss = joint_loss(logits, labels, torch.tensor(gidx, device=device), len(batch_groups), cfg.pos_weight, cfg.list_weight)
+            (loss / cfg.grad_accum).backward()
+            run_loss, n_b, pending = run_loss + loss.item(), n_b + 1, pending + 1
+            if pending == cfg.grad_accum:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+                pending = 0
+        if pending:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+            opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
+        print(f"  [epoch {epoch + 1}] loss={run_loss / max(n_b, 1):.4f} ({time.time() - t0:.0f}s)")
+    return model
+
+
+def run_cv(cfg, train_path, val_path, test_path, out_dir, n_folds=5):
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cuda" if (cfg.device == "auto" and torch.cuda.is_available()) else ("cpu" if cfg.device == "auto" else cfg.device))
+    use_amp = cfg.amp and device.type == "cuda" and torch.cuda.is_bf16_supported()
+    
+    allx = load_dialogs(train_path) + load_dialogs(val_path)
+    kw = dict(ctx_before=cfg.ctx_before, ctx_after=cfg.ctx_after, ctx_chars=cfg.ctx_chars)
+    g_te = build_groups(load_dialogs(test_path), **kw)
+    
+    tok = AutoTokenizer.from_pretrained(cfg.backbone)
+    tok.add_special_tokens({"additional_special_tokens": SPECIAL_TOKENS})
+    marker_id = tok.convert_tokens_to_ids(MARK_L)
+    strat = [f"{d.vertical}|{d.has_price}" for d in allx]
+    
+    for k, (tri, tei) in enumerate(StratifiedKFold(n_folds, shuffle=True, random_state=42).split(allx, strat)):
+        f_oof, f_test = out / f"fold{k}_oof.csv", out / f"fold{k}_test.csv"
+        if f_oof.exists() and f_test.exists():
+            print(f"[fold {k}] already done, skipping")
+            continue
+        print(f"[fold {k}]")
+        seed_everything(cfg.seed + k)
+        g_tr = build_groups([allx[i] for i in tri], **kw)
+        g_ev = build_groups([allx[i] for i in tei], **kw)
+        model = _fit(cfg, g_tr, tok, marker_id, device, use_amp)
+        predict_groups(model, tok, g_ev, marker_id, cfg, device, use_amp)[0].to_csv(f_oof, index=False)
+        predict_groups(model, tok, g_te, marker_id, cfg, device, use_amp)[0].to_csv(f_test, index=False)
+        del model
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+    rd = lambda p: pd.read_csv(p, dtype={"chat_id": str, "key": str})
+    pd.concat([rd(out / f"fold{k}_oof.csv") for k in range(n_folds)], ignore_index=True).to_csv(out / "oof_probs.csv", index=False)
+    t = pd.concat([rd(out / f"fold{k}_test.csv") for k in range(n_folds)], ignore_index=True)
+    t = t.groupby("key", sort=False).agg(chat_id=("chat_id", "first"), text=("text", "first"), value=("value", "first"), prob=("prob", "mean")).reset_index()
+    t[["key", "chat_id", "text", "value", "prob"]].to_csv(out / "test_probs.csv", index=False)

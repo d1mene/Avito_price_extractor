@@ -113,11 +113,14 @@ def cmd_scorer(a):
 
 def cmd_nn(a):
     from .transformer.config import from_args
-    from .transformer.train import run
+    from .transformer.train import run, run_cv
 
     cfg = from_args(a, a.config)
     cfg.name = a.out.rstrip("/").split("/")[-1]
-    run(cfg, a.train, a.val, a.test, a.out)
+    if a.cv:
+        run_cv(cfg, a.train, a.val, a.test, a.out, a.cv)
+    else:
+        run(cfg, a.train, a.val, a.test, a.out)
 
 
 def cmd_blend(a):
@@ -240,7 +243,7 @@ def main(argv=None):
 
     p = sub.add_parser("nn", help="transformer reranker; any NNConfig field is a flag")
     p.add_argument("--train", required=True); p.add_argument("--val", required=True); p.add_argument("--test")
-    p.add_argument("--out", required=True); p.add_argument("--config")
+    p.add_argument("--out", required=True); p.add_argument("--config"); p.add_argument("--cv", type=int, default=0)
     add_args(p); p.set_defaults(f=cmd_nn)
 
     p = sub.add_parser("blend")
