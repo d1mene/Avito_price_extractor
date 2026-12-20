@@ -1,0 +1,53 @@
+{
+  "fit_on": "oof(train+val)",
+  "runs": [
+    "runs/gbdt",
+    "runs/charlr"
+  ],
+  "weights": [
+    0.8,
+    0.2
+  ],
+  "thresholds": {
+    "Goods": 0.38,
+    "Transport": 0.38,
+    "Realty": 0.35,
+    "Services": 0.18
+  },
+  "blend_tuned": {
+    "Goods": 0.8977,
+    "Transport": 0.9084,
+    "Realty": 0.8382,
+    "Services": 0.6571,
+    "macro": 0.8253
+  },
+  "blend_tau0.5": {
+    "Goods": 0.8968,
+    "Transport": 0.9082,
+    "Realty": 0.8292,
+    "Services": 0.578,
+    "macro": 0.803
+  },
+  "single_runs_tuned": {
+    "runs/gbdt": {
+      "Goods": 0.8939,
+      "Transport": 0.9073,
+      "Realty": 0.8329,
+      "Services": 0.6496,
+      "macro": 0.8209
+    },
+    "runs/charlr": {
+      "Goods": 0.8762,
+      "Transport": 0.8955,
+      "Realty": 0.8235,
+      "Services": 0.6036,
+      "macro": 0.7997
+    }
+  },
+  "answer": {
+    "path": "runs/answer.csv",
+    "problems": [],
+    "n_priced": 1230,
+    "n_rows": 3349
+  }
+}

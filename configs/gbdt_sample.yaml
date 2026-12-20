@@ -1,0 +1,3 @@
+# small-data settings used for the 100-row sample files; use configs/gbdt.yaml on the full data
+min_count: 2
+params: {n_estimators: 150, min_child_samples: 5, num_leaves: 7}

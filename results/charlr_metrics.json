@@ -1,0 +1,45 @@
+{
+  "val_tau0.5": {
+    "Goods": 0.9103,
+    "Transport": 0.9072,
+    "Realty": 0.8274,
+    "Services": 0.5455,
+    "macro": 0.7976
+  },
+  "val_tuned": {
+    "Goods": 0.9091,
+    "Transport": 0.9109,
+    "Realty": 0.8328,
+    "Services": 0.5778,
+    "macro": 0.8076
+  },
+  "thresholds": {
+    "Goods": 0.46,
+    "Transport": 0.35,
+    "Realty": 0.39,
+    "Services": 0.31
+  },
+  "cv": {
+    "folds": 5,
+    "tau0.5": {
+      "Goods": 0.876,
+      "Transport": 0.8936,
+      "Realty": 0.8186,
+      "Services": 0.5487,
+      "macro": 0.7842
+    },
+    "tuned": {
+      "Goods": 0.8762,
+      "Transport": 0.8955,
+      "Realty": 0.8235,
+      "Services": 0.6036,
+      "macro": 0.7997
+    },
+    "thresholds": {
+      "Goods": 0.47,
+      "Transport": 0.55,
+      "Realty": 0.45,
+      "Services": 0.34
+    }
+  }
+}

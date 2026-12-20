@@ -1,0 +1,8 @@
+# Main model. Standard fine-tuning defaults -- NOT yet tuned (no GPU / Hub access in the authoring sandbox).
+backbone: ai-forever/ruBert-base
+epochs: 4
+lr: 3.0e-5
+layer_decay: 0.9
+dialogs_per_batch: 8
+max_len: 256
+list_weight: 1.0

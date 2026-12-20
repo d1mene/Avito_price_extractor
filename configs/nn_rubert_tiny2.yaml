@@ -1,0 +1,8 @@
+# Fast iteration / CPU. ~29M params.
+backbone: cointegrated/rubert-tiny2
+epochs: 8
+lr: 1.0e-4
+head_lr: 1.0e-3
+layer_decay: 1.0
+dialogs_per_batch: 16
+max_len: 256
