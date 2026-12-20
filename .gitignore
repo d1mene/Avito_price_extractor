@@ -1,0 +1,8 @@
+data/
+runs/
+*.pt
+*.pkl
+__pycache__/
+.pytest_cache/
+*.egg-info/
+answer*.csv

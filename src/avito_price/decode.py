@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from .candidates import Candidate
+from .data import NONE, VERTICALS, Dialog
+
+PROB_COLS = ["key", "chat_id", "text", "value", "prob"]
+DEFAULT_GRID = np.round(np.linspace(0.05, 0.95, 91), 3)
+
+
+def probs_frame(cands, probs):
+    return pd.DataFrame(
+        {"key": [c.key for c in cands], "chat_id": [c.chat_id for c in cands], "text": [c.text for c in cands],
+         "value": [c.value for c in cands], "prob": np.asarray(probs, dtype=float)},
+        columns=PROB_COLS,
+    )
+
+
+def best_per_dialog(probs):
+    if probs.empty:
+        return probs.set_index("chat_id")
+    d = probs.sort_values(["chat_id", "prob", "value"], ascending=[True, False, False], kind="mergesort")
+    return d.drop_duplicates("chat_id").set_index("chat_id")
+
+
+def decode(dialogs, probs, thresholds = 0.5):
+    best = best_per_dialog(probs)
+    out = {}
+    for d in dialogs:
+        tau = thresholds if isinstance(thresholds, (int, float)) else thresholds.get(d.vertical, 0.5)
+        out[d.chat_id] = best.at[d.chat_id, "text"] if d.chat_id in best.index and best.at[d.chat_id, "prob"] >= tau else NONE
+    return out
+
+
+def tune_thresholds(dialogs, probs, grid=DEFAULT_GRID, smooth =5):
+    best = best_per_dialog(probs)
+    out: dict[str, float] = {}
+    for v in VERTICALS:
+        ds = [d for d in dialogs if d.vertical == v]
+        if not ds:
+            out[v] = 0.5
+            continue
+        p = np.array([best.at[d.chat_id, "prob"] if d.chat_id in best.index else -1.0 for d in ds])
+        ok = np.array([d.chat_id in best.index and best.at[d.chat_id, "text"] == d.target for d in ds])
+        T = sum(d.has_price for d in ds)
+        f1 = []
+        for tau in grid:
+            m = p >= tau
+            P, C = m.sum(), (m & ok).sum()
+            f1.append(2 * C / (P + T) if P + T else 0.0)
+        f1 = np.array(f1)
+        if smooth > 1:
+            f1 = np.convolve(np.pad(f1, smooth // 2, mode="edge"), np.ones(smooth) / smooth, mode="valid")
+        out[v] = float(np.median(grid[f1 >= f1.max() - 1e-12]))
+    return out

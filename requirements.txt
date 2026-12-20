@@ -1,0 +1,10 @@
+numpy
+pandas
+scipy
+scikit-learn
+lightgbm
+pyyaml
+torch
+transformers>=4.40
+tokenizers
+pytest
