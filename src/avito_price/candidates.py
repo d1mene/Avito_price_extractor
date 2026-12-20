@@ -23,7 +23,7 @@ def mask(text):
     return "".join(chars)
 
 
-_SEP = r"(?:[ \u00a0\u202f.,]|\.\s)"
+_SEP = r"(?:[ \u00a0\u202f.,:’']|\.\s)"
 _NUM = (rf"(?:(?:\d{{1,3}}|\d{{4,9}})(?:{_SEP}\d{{3}})+(?:[.,]\d{{1,2}})?(?!\d)|\d+(?:[.,]\d+)?)")
 _W_LONG = (
     r"(?:тысяч[а-яё]*|тысч[а-яё]*|тыщ[а-яё]*|тыс|миллион[а-яё]*|мильон[а-яё]*|милион[а-яё]*|млн|млрд|мил|мл|лям[а-яё]*"
@@ -75,6 +75,8 @@ def _unit_info(unit):
 
 def parse_number(raw):
     s = re.sub(r"[\u00a0\u202f]", " ", raw).strip()
+    s = re.sub(r"[:’'](?=\d{3}\b)", " ", s)
+    s = re.sub(r"[:’']", ".", s)
     s = re.sub(r"\.\s(?=\d{3}\b)", ".", s)
     m = re.fullmatch(r"(\d+(?:[ .,]\d{3})+)(?:[.,](\d{1,2}))?", s)
     if m:
@@ -157,6 +159,75 @@ class Span:
     core: str
 
 
+_NUMX = r"\d+(?:[.,]\d+)?"
+_MILL = r"(?:миллион[а-яё]*|мильон[а-яё]*|милион[а-яё]*|млн|мил|миль|лям[а-яё]*)"
+_RX_MILLION_PLUS = re.compile(
+    rf"(?<![а-яёa-z\d])(?:(?:{_NUMX}\s?)?{_MILL}|{_NUMX}\s?(?:м|мл))\.{{0,2}}\s?(?P<rest>\d{{1,3}})(?:\s?(?:тыс[а-яё]*|т\.?\s?р|тр|т|к))?(?![\d])",
+    re.IGNORECASE,
+)
+_RX_WORD_BEFORE = re.compile(r"(?<![а-яёa-z])(?P<w>тысяч[а-яё]*|тысч[а-яё]*|тыщ[а-яё]*|тыс|мил)\.?\s?(?P<n>\d{1,3})(?!\d)", re.IGNORECASE)
+_ODD_UNIT = r"(?:нал|штук[а-яё]*|лур|тиш|тсч|тым|тис[а-яё]*|рт|рубле|мр|мл|м\.?\s?[рл]|м|л)"
+_RX_ODD_UNIT = re.compile(rf"(?<![а-яёa-z\d])(?P<num>{_NUM})(?:\.\s?|\s)?(?P<unit>{_ODD_UNIT}){_G}\.?", re.IGNORECASE)
+_RX_RANGE = re.compile(rf"(?<![а-яёa-z\d])(?P<a>{_NUM})\s?[-–—]\s?(?P<b>{_NUM})(?P<unit>{_UNIT})?(?!\d)", re.IGNORECASE)
+_RX_TAIL = re.compile(
+    r"\s?/\s?[а-яё]+\.?|\s(?:в|за)\s(?:мес[а-яё]*|сут[а-яё]*|день|(?:\d\s)?кв\.?\s?м|квадрат|куб)|\s(?:максимум|ежемесячный)",
+    re.IGNORECASE,
+)
+
+
+def _odd_mult(unit):
+    u = unit.lower().replace(" ", "")
+    if re.fullmatch(r"штук[а-яё]*|тиш|тсч|тым|тис[а-яё]*|рт", u):
+        return "thousand", 1e3
+    if re.fullmatch(r"лур|мр|мл|м\.?[рл]|м|л", u):
+        return "million", 1e6
+    return "rub", 1.0
+
+
+def _extra_spans(masked, spans):
+    out = []
+    for m in _RX_MILLION_PLUS.finditer(masked):
+        head = re.match(rf"\s*({_NUMX})?", masked[m.start():m.start("rest")])
+        lead = float(parse_number(head.group(1))) if head and head.group(1) else 1.0
+        rest = float(m.group("rest"))
+        out.append(Span(m.start(), m.end(), lead * 1e6 + rest * 1e3, "digit", "million", ""))
+    for m in _RX_WORD_BEFORE.finditer(masked):
+        mult = 1e6 if m.group("w").lower().startswith("мил") else 1e3
+        out.append(Span(m.start(), m.end(), float(m.group("n")) * mult, "digit", "million" if mult == 1e6 else "thousand", ""))
+    for m in _RX_ODD_UNIT.finditer(masked):
+        kind, mult = _odd_mult(m.group("unit"))
+        try:
+            out.append(Span(m.start(), m.end(), parse_number(m.group("num")) * mult, "digit", kind, m.group("num")))
+        except ValueError:
+            pass
+    for m in _RX_RANGE.finditer(masked):
+        unit = m.group("unit") or ""
+        kind, mult = _unit_info(unit) if unit else ("", 1.0)
+        try:
+            out.append(Span(m.start(), m.end(), parse_number(m.group("b")) * mult, "digit", kind, m.group("a")))
+        except ValueError:
+            pass
+    for sp in spans:
+        if sp.kind != "digit":
+            continue
+        t = _RX_TAIL.match(masked, sp.end)
+        if t:
+            out.append(Span(sp.start, t.end(), sp.value, "digit", sp.unit, sp.core))
+        i = sp.core.rfind(". ")
+        if i >= 0:
+            tail = sp.core[i + 2:]
+            tail_start = sp.start + i + 2
+            try:
+                base = parse_number(sp.core)
+                mult = sp.value / base if base else 1.0
+                out.append(Span(tail_start, sp.start + len(sp.core), parse_number(tail), "digit", "", tail))
+                if sp.end > sp.start + len(sp.core):
+                    out.append(Span(tail_start, sp.end, parse_number(tail) * mult, "digit", sp.unit, tail))
+            except ValueError:
+                pass
+    return out
+
+
 def extract_spans(text):
     masked = mask(text)
     spans = []
@@ -176,7 +247,11 @@ def extract_spans(text):
         if re.fullmatch(r"\s(?:к|k|т)", unit.lower()):
             spans.append(Span(m.start(), m.start() + len(core), parse_number(core), "digit", "", core))
     spans += _scan_words(masked, [(s.start, s.end) for s in spans])
-    return sorted(spans, key=lambda s: s.start)
+    spans += _extra_spans(masked, spans)
+    uniq = {}
+    for s in spans:
+        uniq.setdefault((s.start, s.end), s)
+    return sorted(uniq.values(), key=lambda s: s.start)
 
 
 @dataclass(frozen=True)
