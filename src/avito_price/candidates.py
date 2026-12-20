@@ -1,3 +1,10 @@
+"""High-recall price-candidate generation.
+
+Design: the gold answer is always a verbatim substring of a buyer message (67/67 on the sample), and
+annotators always keep the adjacent unit/currency ("40 тыс рублей", "25000р", "100.000 р") but drop
+sentence-final punctuation. So a candidate is the *maximal* number+unit span, one per number.
+Deciding whether a span is a price, and whose price it is, is left to the models.
+"""
 from __future__ import annotations
 
 import re
@@ -5,13 +12,16 @@ from dataclasses import dataclass
 
 from .data import Dialog
 
+# --------------------------------------------------------------------------------------------
+# 1. Masking: regions that contain digits but are never prices. Offsets are preserved (\x00 fill).
+# --------------------------------------------------------------------------------------------
 _MASKS = [
-    re.compile(r"<[A-Za-z_]+(?:-#?\d+)?>"),
-    re.compile(r"\\+u[0-9A-Fa-f]{4}"),
+    re.compile(r"<[A-Za-z_]+(?:-#?\d+)?>"),  # <PERSON_NAME-#0>, <URL-#1>, <IMAGE>
+    re.compile(r"\\+u[0-9A-Fa-f]{4}"),  # literal emoji escapes: \uD83E\uDEF6
     re.compile(r"https?://\S+|www\.\S+"),
-    re.compile(r"(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)"),
-    re.compile(r"(?<!\d)\d{1,2}[./]\d{1,2}[./]\d{2,4}(?!\d)"),
-    re.compile(r"(?<![\d.,])(?:\+7|\+?8|7)[\s\-]?\(?\d{3}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}(?!\d)"),
+    re.compile(r"(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)"),  # 12:30
+    re.compile(r"(?<!\d)\d{1,2}[./]\d{1,2}[./]\d{2,4}(?!\d)"),  # 31.12.2025
+    re.compile(r"(?<![\d.,])(?:\+7|\+?8|7)[\s\-]?\(?\d{3}\)?[\s\-]?\d{3}[\s\-]?\d{2}[\s\-]?\d{2}(?!\d)"),  # phones
 ]
 
 
@@ -23,13 +33,17 @@ def mask(text: str) -> str:
                 chars[i] = "\x00"
     return "".join(chars)
 
+
+# --------------------------------------------------------------------------------------------
+# 2. Digit candidates
+# --------------------------------------------------------------------------------------------
 _SEP = r"(?:[ \u00a0\u202f.,]|\.\s)"
 _NUM = (rf"(?:(?:\d{{1,3}}|\d{{4,9}})(?:{_SEP}\d{{3}})+(?:[.,]\d{{1,2}})?(?!\d)|\d+(?:[.,]\d+)?)")  # 1 000 000 | 3700 000 | 70. 000
 _W_LONG = (
     r"(?:тысяч[а-яё]*|тысч[а-яё]*|тыщ[а-яё]*|тыс|миллион[а-яё]*|мильон[а-яё]*|милион[а-яё]*|млн|млрд|мил|мл|лям[а-яё]*"
     r"|рублей|рубля|рубль|руб|рэ|usd|eur|долл[а-яё]*|евро|бакс[а-яё]*|дирхам[а-яё]*|т\.?\s?р|тр|р)"
 )
-_W_REST = _W_LONG
+_W_REST = _W_LONG  # tokens allowed *after* the first unit token (never bare к/т/м)
 _SYM = r"[₽$€]"
 _G = r"(?![а-яёa-z\d])"  # "5 кг" / "5 км" / "2 комнаты" must not read к/км/комн as a unit
 _UNIT = (
@@ -78,12 +92,15 @@ def parse_number(raw: str) -> float:
     s = re.sub(r"[\u00a0\u202f]", " ", raw).strip()
     s = re.sub(r"\.\s(?=\d{3}\b)", ".", s)
     m = re.fullmatch(r"(\d+(?:[ .,]\d{3})+)(?:[.,](\d{1,2}))?", s)
-    if m:
+    if m:  # grouped thousands (optionally + decimals): 1 000 000 / 5.800.000 / 1.350 / 3700 000
         whole = re.sub(r"[ .,]", "", m.group(1))
         return float(whole + ("." + m.group(2) if m.group(2) else ""))
     return float(s.replace(" ", "").replace(",", "."))
 
 
+# --------------------------------------------------------------------------------------------
+# 3. Number words: "сто", "двести пятьдесят тысяч", "полтора миллиона рублей"
+# --------------------------------------------------------------------------------------------
 _NUMW: dict[str, float] = {}
 for _i, _w in enumerate(
     "ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать "
@@ -120,7 +137,7 @@ def _scan_words(masked: str, occupied: list[tuple[int, int]]) -> list["Span"]:
         k = i
         while k < len(toks):
             w, s, e = toks[k]
-            if k > i and masked[toks[k - 1][2]:s].strip():
+            if k > i and masked[toks[k - 1][2]:s].strip():  # something non-space between words
                 break
             if w in _NUMW:
                 cur += _NUMW[w]
@@ -141,21 +158,24 @@ def _scan_words(masked: str, occupied: list[tuple[int, int]]) -> list["Span"]:
             k += 1
         value = total + cur
         only_mult = n_num == 0 and toks[i][0] not in _STANDALONE_MULT
-        if not only_mult and value > 0:
+        if not only_mult and value > 0:  # low-value words ("три", "сорок восемь") are real prices; the model decides
             kind = "million" if value >= 1e6 else ("thousand" if mult_seen else cur_kind)
             out.append(Span(toks[i][1], end, value, "word", kind, ""))
         i = max(k, i + 1)
     return out
 
 
+# --------------------------------------------------------------------------------------------
+# 4. Public API
+# --------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Span:
     start: int
     end: int
     value: float
-    kind: str
-    unit: str
-    core: str
+    kind: str  # "digit" | "word"
+    unit: str  # "", k, thousand, million, rub, usd, eur
+    core: str  # raw digit string ("" for words)
 
 
 def extract_spans(text: str) -> list[Span]:
@@ -172,10 +192,11 @@ def extract_spans(text: str) -> list[Span]:
             continue
         spans.append(Span(m.start(), m.end(), val, "digit", ukind, core))
         ul = unit.lower().strip()
-
+        # Annotators keep the final dot of an abbreviation ("3.5млн.", "т.р.") only some of the time,
+        # so for abbreviation units followed by '.' emit both variants and let the model choose.
         if unit and masked[m.end():m.end() + 1] == "." and ("." in unit or re.search(r"(?:^|[^а-яёa-z])(тыс|млн|мл|мил|млрд|т|к|k|р|руб|тр|рэ|м)$", ul)):
             spans.append(Span(m.start(), m.end() + 1, val, "digit", ukind, core))
-
+        # a spaced single-letter unit is often a preposition ("5 к вечеру"): also offer the bare number
         if re.fullmatch(r"\s(?:к|k|т)", unit.lower()):
             spans.append(Span(m.start(), m.start() + len(core), parse_number(core), "digit", "", core))
     spans += _scan_words(masked, [(s.start, s.end) for s in spans])

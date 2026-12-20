@@ -1,3 +1,4 @@
+"""python -m avito_price.cli {recall,gbdt,nn,blend,analyze,tiny-backbone} ..."""
 from __future__ import annotations
 
 import argparse
@@ -11,9 +12,7 @@ from . import analysis, blend as blend_mod
 from .candidates import recall_report
 from .data import load_dialogs, validate_answer, write_answer
 from .decode import decode, tune_thresholds
-from .charlr import CharLRScorer
 from .metric import macro_f1
-from .gbdt import GBDTScorer, cross_val_probs
 
 
 def _fmt(d):
@@ -30,6 +29,7 @@ def cmd_recall(a):
 
 
 def cmd_gbdt(a):
+    from .gbdt import GBDTScorer, cross_val_probs
 
     cfg = yaml.safe_load(Path(a.config).read_text()) if a.config else {}
     kw = dict(params=cfg.get("params"), min_count=cfg.get("min_count", 3), seed=a.seed)
@@ -61,6 +61,8 @@ def cmd_gbdt(a):
 
 
 def cmd_charlr(a):
+    from .charlr import CharLRScorer
+
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     tr, va = load_dialogs(a.train), load_dialogs(a.val)
@@ -85,6 +87,34 @@ def cmd_charlr(a):
     print(json.dumps(metrics, ensure_ascii=False, indent=2))
 
 
+def cmd_scorer(a):
+    """Generic runner for scorers with fit()/predict(): val/test probs (+ refit on train+val) and 5-fold OOF."""
+    from .gbdt import GBDTRankerScorer, cross_val_scorer
+    from .wordlr import WordLRScorer
+
+    cfg = yaml.safe_load(Path(a.config).read_text()) if a.config else {}
+    make = {"wordlr": lambda: WordLRScorer(C=a.C, seed=a.seed),
+            "ranker": lambda: GBDTRankerScorer(params=cfg.get("params"), min_count=cfg.get("min_count", 3), seed=a.seed)}[a.model]
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    tr, va = load_dialogs(a.train), load_dialogs(a.val)
+    te = load_dialogs(a.test) if a.test else []
+    pv = make().fit(tr).predict(va)
+    pv.to_csv(out / "val_probs.csv", index=False)
+    th = tune_thresholds(va, pv)
+    metrics = {"val_tau0.5": _fmt(macro_f1(va, decode(va, pv, 0.5))), "val_tuned": _fmt(macro_f1(va, decode(va, pv, th)))}
+    if te:
+        make().fit(tr + va).predict(te).to_csv(out / "test_probs.csv", index=False)
+    if a.cv:
+        allx = tr + va
+        oof = cross_val_scorer(make, allx, a.cv, a.seed)
+        oof.to_csv(out / "oof_probs.csv", index=False)
+        th_cv = tune_thresholds(allx, oof)
+        metrics["cv"] = {"tuned": _fmt(macro_f1(allx, decode(allx, oof, th_cv)))}
+    (out / "metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2))
+    print(json.dumps(metrics, ensure_ascii=False, indent=2))
+
+
 def cmd_nn(a):
     from .transformer.config import from_args
     from .transformer.train import run
@@ -95,6 +125,8 @@ def cmd_nn(a):
 
 
 def cmd_blend(a):
+    """Weights + per-vertical thresholds are fitted on out-of-fold predictions over train+val when --oof is
+    given (every run needs oof_probs.csv; ~7x more positives than val alone, which matters for small verticals)."""
     if a.oof:
         fit_dialogs = load_dialogs(a.train) + load_dialogs(a.val)
         fv = [blend_mod.load_probs(r, "oof") for r in a.runs]
@@ -120,6 +152,55 @@ def cmd_blend(a):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.with_suffix(".report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
     print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+def cmd_stack(a):
+    """Stage 2: fit on out-of-fold stage-1 scores (+ dense candidate features), tune per-vertical tau on its own
+    out-of-fold predictions (same folds as stage 1), refit on everything, apply to the stage-1 *test* scores."""
+    import lightgbm as lgb
+    import numpy as np
+    from sklearn.model_selection import StratifiedKFold
+
+    from . import stack as st
+
+    allx = load_dialogs(a.train) + load_dialogs(a.val)
+    te = load_dialogs(a.test)
+    S = st.assemble([blend_mod.load_probs(r, "oof") for r in a.runs], allx, a.dense)
+    cols = st.feature_columns(S)
+    tgt = {d.chat_id: d.target for d in allx}
+    y = (S.text == S.chat_id.map(tgt)).astype(int).values
+    strat = [f"{d.vertical}|{d.has_price}" for d in allx]
+    cid2fold = {allx[i].chat_id: k for k, (_, ix) in enumerate(StratifiedKFold(5, shuffle=True, random_state=42).split(allx, strat)) for i in ix}
+    fold = S.chat_id.map(cid2fold).values
+    seeds = range(a.seeds)
+    oof = np.zeros(len(S))
+    for k in range(5):
+        trn, tst = fold != k, fold == k
+        for sd in seeds:
+            m = lgb.LGBMClassifier(**{**st.STAGE2_PARAMS, "random_state": sd}).fit(S.loc[trn, cols], y[trn])
+            oof[tst] += m.predict_proba(S.loc[tst, cols])[:, 1] / a.seeds
+    pf = st.to_prob_frame(S, oof)
+    th = tune_thresholds(allx, pf)
+    report = {"runs": a.runs, "dense": a.dense, "seeds": a.seeds, "thresholds": th,
+              "stage2_cv_tau0.5": _fmt(macro_f1(allx, decode(allx, pf, 0.5))), "stage2_cv_tuned": _fmt(macro_f1(allx, decode(allx, pf, th))),
+              "stage1_cv_tuned": {r: _fmt(macro_f1(allx, decode(allx, f, tune_thresholds(allx, f)))) for r, f in
+                                  ((r, blend_mod.load_probs(r, "oof")) for r in a.runs)}}
+    St = st.assemble([blend_mod.load_probs(r, "test") for r in a.runs], te, a.dense).reindex(columns=S.columns)
+    pt = np.zeros(len(St))
+    for sd in seeds:
+        pt += lgb.LGBMClassifier(**{**st.STAGE2_PARAMS, "random_state": sd}).fit(S[cols], y).predict_proba(St[cols])[:, 1] / a.seeds
+    ptf = st.to_prob_frame(St, pt)
+    out = Path(a.out)
+    write_answer(decode(te, ptf, th), te, out)
+    problems = validate_answer(out, te)
+    report["answer"] = {"path": str(out), "problems": problems, "n_rows": len(te),
+                        "n_priced": int((pd.read_csv(out, dtype=str, keep_default_na=False)["target_price"] != "NONE").sum())}
+    ptf.to_csv(out.with_suffix(".test_probs.csv"), index=False)
+    pf.to_csv(out.with_suffix(".oof_probs.csv"), index=False)
+    out.with_suffix(".report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    if problems:
+        raise SystemExit(f"answer failed validation: {problems}")
 
 
 def cmd_analyze(a):
@@ -157,6 +238,12 @@ def main(argv=None):
     p.add_argument("--out", required=True); p.add_argument("--C", type=float, default=3.0); p.add_argument("--seed", type=int, default=42)
     p.add_argument("--refit-trainval", action="store_true"); p.add_argument("--cv", type=int, default=0); p.set_defaults(f=cmd_charlr)
 
+    p = sub.add_parser("scorer", help="wordlr | ranker")
+    p.add_argument("--model", required=True, choices=["wordlr", "ranker"]); p.add_argument("--train", required=True)
+    p.add_argument("--val", required=True); p.add_argument("--test"); p.add_argument("--out", required=True)
+    p.add_argument("--config"); p.add_argument("--C", type=float, default=2.0); p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--cv", type=int, default=0); p.set_defaults(f=cmd_scorer)
+
     from .transformer.config import add_args
 
     p = sub.add_parser("nn", help="transformer reranker; any NNConfig field is a flag")
@@ -167,6 +254,11 @@ def main(argv=None):
     p = sub.add_parser("blend")
     p.add_argument("--runs", nargs="+", required=True); p.add_argument("--train"); p.add_argument("--val", required=True); p.add_argument("--test"); p.add_argument("--oof", action="store_true")
     p.add_argument("--out", default="answer.csv"); p.add_argument("--weights", nargs="+", type=float); p.set_defaults(f=cmd_blend)
+
+    p = sub.add_parser("stack", help="stage-2 model over stage-1 OOF scores -> answer.csv")
+    p.add_argument("--runs", nargs="+", required=True); p.add_argument("--train", required=True); p.add_argument("--val", required=True)
+    p.add_argument("--test", required=True); p.add_argument("--out", default="answer.csv"); p.add_argument("--seeds", type=int, default=3)
+    p.add_argument("--no-dense", dest="dense", action="store_false"); p.set_defaults(f=cmd_stack, dense=True)
 
     p = sub.add_parser("analyze")
     p.add_argument("--run", required=True); p.add_argument("--data", required=True); p.add_argument("--split", default="val")

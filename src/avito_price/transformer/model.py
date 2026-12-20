@@ -8,13 +8,21 @@ import torch.nn.functional as F
 from transformers import AutoModel
 
 
-def group_logsumexp(x, idx, n):
+def group_logsumexp(x: torch.Tensor, idx: torch.Tensor, n: int) -> torch.Tensor:
+    """logsumexp of x within each group; idx[i] is the group of element i."""
     m = torch.full((n,), -float("inf"), device=x.device, dtype=x.dtype).scatter_reduce(0, idx, x, "amax", include_self=True)
     s = torch.zeros(n, device=x.device, dtype=x.dtype).scatter_add(0, idx, torch.exp(x - m[idx]))
     return m + torch.log(s)
 
 
-def joint_loss(logits, labels, group_idx, n_groups, pos_weight = 1.0, list_weight = 1.0):
+def joint_loss(logits, labels, group_idx, n_groups, pos_weight: float = 1.0, list_weight: float = 1.0):
+    """BCE over all candidates  +  listwise softmax over each dialog's candidates.
+
+    * BCE teaches the absolute scale, which is what the NONE threshold needs: candidates in dialogs with
+      no buyer price are all negatives, so "a number appeared" is learned to be insufficient.
+    * The listwise term teaches *which* candidate wins inside a dialog (the highest buyer-proposed price),
+      -log( sum_{positives} e^z / sum_{all} e^z ), and is only applied to dialogs that have a positive.
+    """
     logits, labels = logits.float(), labels.float()
     bce = F.binary_cross_entropy_with_logits(logits, labels, pos_weight=torch.tensor(pos_weight, device=logits.device))
     has_pos = torch.zeros(n_groups, device=logits.device).scatter_add(0, group_idx, labels) > 0
@@ -26,12 +34,13 @@ def joint_loss(logits, labels, group_idx, n_groups, pos_weight = 1.0, list_weigh
 
 
 class CandidateScorer(nn.Module):
+    """Cross-encoder -> one logit per (dialog, candidate). Pools [CLS] and the opening candidate marker."""
 
-    def __init__(self, backbone, vocab_size = None, dropout= 0.1):
+    def __init__(self, backbone: str, vocab_size: int | None = None, dropout: float = 0.1):
         super().__init__()
         self.encoder = AutoModel.from_pretrained(backbone)
         if vocab_size and vocab_size != self.encoder.get_input_embeddings().num_embeddings:
-            self.encoder.resize_token_embeddings(vocab_size)
+            self.encoder.resize_token_embeddings(vocab_size)  # new marker tokens get fresh embeddings
         h = self.encoder.config.hidden_size
         self.head = nn.Sequential(nn.Dropout(dropout), nn.Linear(2 * h, h), nn.GELU(), nn.Dropout(dropout), nn.Linear(h, 1))
 
@@ -42,8 +51,8 @@ class CandidateScorer(nn.Module):
         return self.head(pooled).squeeze(-1)
 
 
-def param_groups(model, lr, head_lr, layer_decay, weight_decay):
-
+def param_groups(model: CandidateScorer, lr: float, head_lr: float, layer_decay: float, weight_decay: float):
+    """Layer-wise LR decay (top layers learn fastest) + no weight decay on bias/LayerNorm."""
     n_layers = model.encoder.config.num_hidden_layers
     groups = []
     for name, p in model.named_parameters():

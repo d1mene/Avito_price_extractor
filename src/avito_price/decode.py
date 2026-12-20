@@ -1,3 +1,9 @@
+"""Turning candidate probabilities into answers, and tuning the NONE threshold per vertical.
+
+Every model (GBDT, transformer, blends) emits the same table, one row per candidate:
+    key, chat_id, text, value, prob
+so decoding / tuning / ensembling are model-agnostic.
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -10,7 +16,7 @@ PROB_COLS = ["key", "chat_id", "text", "value", "prob"]
 DEFAULT_GRID = np.round(np.linspace(0.05, 0.95, 91), 3)
 
 
-def probs_frame(cands, probs):
+def probs_frame(cands: list[Candidate], probs) -> pd.DataFrame:
     return pd.DataFrame(
         {"key": [c.key for c in cands], "chat_id": [c.chat_id for c in cands], "text": [c.text for c in cands],
          "value": [c.value for c in cands], "prob": np.asarray(probs, dtype=float)},
@@ -18,14 +24,15 @@ def probs_frame(cands, probs):
     )
 
 
-def best_per_dialog(probs):
+def best_per_dialog(probs: pd.DataFrame) -> pd.DataFrame:
+    """argmax over a dialog's candidates; ties -> larger value (the task wants the highest price)."""
     if probs.empty:
         return probs.set_index("chat_id")
     d = probs.sort_values(["chat_id", "prob", "value"], ascending=[True, False, False], kind="mergesort")
     return d.drop_duplicates("chat_id").set_index("chat_id")
 
 
-def decode(dialogs, probs, thresholds = 0.5):
+def decode(dialogs: list[Dialog], probs: pd.DataFrame, thresholds: dict[str, float] | float = 0.5) -> dict[str, str]:
     best = best_per_dialog(probs)
     out = {}
     for d in dialogs:
@@ -34,7 +41,12 @@ def decode(dialogs, probs, thresholds = 0.5):
     return out
 
 
-def tune_thresholds(dialogs, probs, grid=DEFAULT_GRID, smooth =5):
+def tune_thresholds(dialogs: list[Dialog], probs: pd.DataFrame, grid=DEFAULT_GRID, smooth: int = 5) -> dict[str, float]:
+    """Per-vertical tau maximising F1. Macro-F1 is a mean of per-vertical F1s, so this is the exact optimum.
+
+    The F1(tau) curve is box-smoothed before the argmax and ties resolve to the median, so a single lucky
+    dialog on a small validation set cannot pick a knife-edge threshold.
+    """
     best = best_per_dialog(probs)
     out: dict[str, float] = {}
     for v in VERTICALS:

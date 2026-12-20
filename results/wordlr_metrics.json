@@ -1,0 +1,25 @@
+{
+  "val_tau0.5": {
+    "Goods": 0.8914,
+    "Transport": 0.9034,
+    "Realty": 0.7893,
+    "Services": 0.4722,
+    "macro": 0.7641
+  },
+  "val_tuned": {
+    "Goods": 0.8914,
+    "Transport": 0.9071,
+    "Realty": 0.8039,
+    "Services": 0.5253,
+    "macro": 0.7819
+  },
+  "cv": {
+    "tuned": {
+      "Goods": 0.8767,
+      "Transport": 0.8884,
+      "Realty": 0.8132,
+      "Services": 0.5721,
+      "macro": 0.7876
+    }
+  }
+}

@@ -1,18 +1,19 @@
+"""Error taxonomy: where do the remaining points go? Drives the next modelling decision."""
 from __future__ import annotations
 
 import pandas as pd
 
 from .candidates import extract_spans
-from .data import NONE
-from .decode import best_per_dialog, probs_frame
+from .data import NONE, Dialog
+from .decode import best_per_dialog, probs_frame  # noqa: F401
 
 
-def _value(s):
+def _value(s: str) -> float | None:
     sp = extract_spans(s)
     return sp[0].value if sp else None
 
 
-def error_table(dialogs, preds, probs):
+def error_table(dialogs: list[Dialog], preds: dict[str, str], probs: pd.DataFrame) -> pd.DataFrame:
     best = best_per_dialog(probs)
     by_chat = probs.groupby("chat_id")["text"].apply(set).to_dict() if len(probs) else {}
     rows = []
@@ -37,5 +38,5 @@ def error_table(dialogs, preds, probs):
     return pd.DataFrame(rows)
 
 
-def summarize(table):
+def summarize(table: pd.DataFrame) -> pd.DataFrame:
     return table.pivot_table(index="category", columns="vertical", values="chat_id", aggfunc="count", fill_value=0, margins=True)

@@ -1,3 +1,8 @@
+"""Build a tiny *randomly initialised* BERT + WordPiece tokenizer from local text.
+
+Purpose: run the full transformer pipeline end-to-end (CI, laptops, no network) to verify the code path.
+It is NOT meant to produce good predictions -- use a real Russian backbone (ruBERT) for that.
+"""
 from __future__ import annotations
 
 from pathlib import Path

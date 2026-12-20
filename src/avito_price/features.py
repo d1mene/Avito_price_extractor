@@ -1,3 +1,9 @@
+"""Hand-crafted + sparse lexical features for candidate-level gradient boosting.
+
+For each candidate we describe (a) the number itself, (b) its place in the dialog relative to the other
+candidates ("is this the maximum the buyer named?"), (c) the seller's numbers around it ("is the buyer just
+quoting the seller's price?"), and (d) the words around it (sparse bag-of-contexts, fitted on train only).
+"""
 from __future__ import annotations
 
 import math
@@ -35,6 +41,7 @@ class FeatureBuilder:
         self.dv = DictVectorizer(sparse=True)
         self.dense_keys: set[str] = set()
 
+    # ---- row construction -------------------------------------------------------------------
     def _rows(self, dialogs: list[Dialog]):
         rows, cands_all = [], []
         for d in dialogs:
@@ -60,6 +67,7 @@ class FeatureBuilder:
         last_sell = sv_before[-1] if sv_before else float("nan")
         sv_all = [v for _, v in sell]
         f: dict[str, float] = {
+            # the number itself
             "log_value": math.log10(c.value) if c.value > 0 else -1.0,
             "is_word": float(c.kind == "word"),
             "n_digits": float(len(re.sub(r"\D", "", c.core))) if c.core else 0.0,
@@ -70,7 +78,7 @@ class FeatureBuilder:
             "month_next": float(bool(right and _MONTH.match(right[0]))),
             "offer_cue_left": float(bool(_OFFER.search(" ".join(left[-3:])))),
             "question_in_msg": float("?" in msg),
-
+            # position
             "msg_idx": float(c.msg_idx),
             "msg_from_end": float(len(d.messages) - 1 - c.msg_idx),
             "msg_rel": c.msg_idx / max(len(d.messages) - 1, 1),
@@ -78,6 +86,7 @@ class FeatureBuilder:
             "n_buyer_msgs": float(n_buyer),
             "msg_len": float(len(msg)),
             "start_rel": c.start / max(len(msg), 1),
+            # relation to the other candidates
             "n_cands": float(n),
             "n_distinct_vals": float(len({x.value for x in cands})),
             "rank_val": float(rank_val),
@@ -87,13 +96,13 @@ class FeatureBuilder:
             "ratio_to_max": _ratio(c.value, max(x.value for x in cands)),
             "ratio_to_min": _ratio(c.value, min(x.value for x in cands)),
             "n_same_text": float(sum(x.text == c.text for x in cands)),
-
+            # relation to the seller's numbers
             "n_seller_nums": float(len(sv_all)),
             "last_seller_before": math.log10(last_sell) if last_sell == last_sell and last_sell > 0 else float("nan"),
             "ratio_to_last_seller": _ratio(c.value, last_sell) if last_sell == last_sell else float("nan"),
             "equals_seller_num": float(any(abs(v - c.value) < 1e-9 for v in sv_all)),
             "ratio_to_max_seller": _ratio(c.value, max(sv_all)) if sv_all else float("nan"),
-           
+            # span-variant style: the annotators' unit/dot inclusion is the main source of "right number, wrong string"
             "suffix_len": float(len(suffix)),
             "suffix_spaced": float(suffix[:1].isspace()),
             "suffix_single_letter": float(bool(re.fullmatch(r"\s?[ктkм]", suffix.lower()))),
@@ -109,7 +118,7 @@ class FeatureBuilder:
         for u in _UNITS:
             f[f"unit={u or 'none'}"] = float(c.unit == u)
         self.dense_keys.update(f)
-
+        # sparse lexical context
         if suffix:
             f[f"SUF={suffix.lower().strip()}"] = 1.0
         for k, t in enumerate(reversed(left[-3:])):
@@ -128,6 +137,7 @@ class FeatureBuilder:
             f[f"NS={t}"] = 1.0
         return f
 
+    # ---- sklearn-style API ------------------------------------------------------------------
     def fit(self, dialogs: list[Dialog]) -> "FeatureBuilder":
         rows, _ = self._rows(dialogs)
         cnt = Counter(k for r in rows for k in r if k not in self.dense_keys)

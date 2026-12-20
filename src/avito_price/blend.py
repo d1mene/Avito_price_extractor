@@ -1,3 +1,4 @@
+"""Blend candidate probabilities from several runs (GBDT, transformer seeds, ...) in logit space."""
 from __future__ import annotations
 
 import itertools
@@ -9,7 +10,7 @@ import pandas as pd
 from .data import Dialog
 
 
-def load_probs(run_dir, split):
+def load_probs(run_dir: str | Path, split: str) -> pd.DataFrame:
     return pd.read_csv(Path(run_dir) / f"{split}_probs.csv", dtype={"chat_id": str, "key": str})
 
 

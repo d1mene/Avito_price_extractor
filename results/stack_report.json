@@ -1,0 +1,58 @@
+{
+  "runs": [
+    "runs/gbdt",
+    "runs/charlr",
+    "runs/wordlr"
+  ],
+  "dense": true,
+  "seeds": 3,
+  "thresholds": {
+    "Goods": 0.44,
+    "Transport": 0.48,
+    "Realty": 0.44,
+    "Services": 0.24
+  },
+  "stage2_cv_tau0.5": {
+    "Goods": 0.9099,
+    "Transport": 0.9196,
+    "Realty": 0.8504,
+    "Services": 0.6425,
+    "macro": 0.8306
+  },
+  "stage2_cv_tuned": {
+    "Goods": 0.9128,
+    "Transport": 0.9207,
+    "Realty": 0.8538,
+    "Services": 0.6909,
+    "macro": 0.8445
+  },
+  "stage1_cv_tuned": {
+    "runs/gbdt": {
+      "Goods": 0.8939,
+      "Transport": 0.9073,
+      "Realty": 0.8329,
+      "Services": 0.6496,
+      "macro": 0.8209
+    },
+    "runs/charlr": {
+      "Goods": 0.8762,
+      "Transport": 0.8955,
+      "Realty": 0.8235,
+      "Services": 0.6036,
+      "macro": 0.7997
+    },
+    "runs/wordlr": {
+      "Goods": 0.8767,
+      "Transport": 0.8884,
+      "Realty": 0.8132,
+      "Services": 0.5721,
+      "macro": 0.7876
+    }
+  },
+  "answer": {
+    "path": "runs/answer_v2.csv",
+    "problems": [],
+    "n_rows": 3349,
+    "n_priced": 1217
+  }
+}

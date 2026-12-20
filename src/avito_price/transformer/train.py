@@ -1,3 +1,7 @@
+"""Train / select / dump candidate probabilities for a transformer run.
+
+Outputs in <out>/: val_probs.csv, test_probs.csv (at the best epoch), best.pt, tokenizer/, metrics.json
+"""
 from __future__ import annotations
 
 import json
@@ -20,25 +24,25 @@ from .inputs import MARK_L, SPECIAL_TOKENS
 from .model import CandidateScorer, joint_loss, param_groups
 
 
-def seed_everything(seed):
+def seed_everything(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
 
 
-def encode(tok, groups, picks, marker_id, max_len, device):
+def encode(tok, groups: list[Group], picks: list[tuple[int, int]], marker_id: int, max_len: int, device):
     enc = tok([groups[g].text_a[i] for g, i in picks], [groups[g].text_b[i] for g, i in picks],
               truncation="only_second", max_length=max_len, padding=True, return_tensors="pt")
     batch = {"input_ids": enc["input_ids"], "attention_mask": enc["attention_mask"],
-             "marker_pos": (enc["input_ids"] == marker_id).int().argmax(1)}
+             "marker_pos": (enc["input_ids"] == marker_id).int().argmax(1)}  # 0 (=[CLS]) if cropped away
     if "token_type_ids" in enc:
         batch["token_type_ids"] = enc["token_type_ids"]
     return {k: v.to(device) for k, v in batch.items()}
 
 
 @torch.no_grad()
-def predict_groups(model, tok, groups, marker_id, cfg, device, use_amp):
+def predict_groups(model, tok, groups: list[Group], marker_id: int, cfg: NNConfig, device, use_amp: bool):
     model.eval()
     picks = [(g, i) for g, grp in enumerate(groups) for i in range(len(grp.cands))]
     probs: list[float] = []
@@ -49,7 +53,7 @@ def predict_groups(model, tok, groups, marker_id, cfg, device, use_amp):
     return probs_frame([groups[g].cands[i] for g, i in picks], probs), picks
 
 
-def run(cfg, train_path, val_path, test_path, out_dir):
+def run(cfg: NNConfig, train_path: str, val_path: str, test_path: str | None, out_dir: str) -> dict:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     seed_everything(cfg.seed)
@@ -77,7 +81,6 @@ def run(cfg, train_path, val_path, test_path, out_dir):
 
     rng = random.Random(cfg.seed)
     history, best, step = [], -1.0, 0
-    
     for epoch in range(cfg.epochs):
         model.train()
         order = list(range(len(g_tr)))
@@ -101,7 +104,7 @@ def run(cfg, train_path, val_path, test_path, out_dir):
                 torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
                 opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
                 pending, step = 0, step + 1
-        if pending:
+        if pending:  # flush a partial accumulation at epoch end
             torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
             opt.step(); sched.step(); opt.zero_grad(set_to_none=True)
 
@@ -111,12 +114,10 @@ def run(cfg, train_path, val_path, test_path, out_dir):
         lab = np.array([l for g in g_va for l in g.labels])
         ap = float(average_precision_score(lab, pv["prob"])) if lab.sum() else float("nan")
         score = f1["macro"] if cfg.select_metric == "f1" else ap
-        
         rec = {"epoch": epoch + 1, "train_loss": run_loss / max(n_b, 1), "val_macro_f1_tuned": f1["macro"], "val_ap": ap,
                "per_vertical": {k: v for k, v in f1.items() if k != "macro"}, "thresholds": th, "sec": round(time.time() - t0, 1)}
         history.append(rec)
         print(f"[epoch {epoch + 1}] loss={rec['train_loss']:.4f} val macroF1(tuned tau)={f1['macro']:.4f} AP={ap:.4f} ({rec['sec']}s)")
-        
         if score > best or best < 0:
             best = score
             pv.to_csv(out / "val_probs.csv", index=False)

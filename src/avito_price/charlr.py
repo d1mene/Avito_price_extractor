@@ -1,3 +1,8 @@
+"""Character n-gram linear scorer: a cheap, typo-robust second opinion next to GBDT.
+
+The chats are full of slang and misspellings (тысч, тыщ, лям, т.р., 3.5млн.). Word features break on those;
+char n-grams of the text *around* the number do not. Digits are collapsed to '0' so "12000 т" and "5 т" share shape.
+"""
 from __future__ import annotations
 
 import re
@@ -18,13 +23,13 @@ def _norm(s: str) -> str:
 
 
 class CharLRScorer:
-    def __init__(self, C = 3.0, window = 28, seed = 42):
+    def __init__(self, C: float = 3.0, window: int = 28, seed: int = 42):
         self.C, self.window, self.seed = C, window, seed
         mk = lambda ng, mf: TfidfVectorizer(analyzer="char_wb", ngram_range=ng, min_df=3, sublinear_tf=True, max_features=mf)
         self.v_left, self.v_right, self.v_cand, self.v_ps = mk((2, 5), 150_000), mk((2, 5), 150_000), mk((1, 4), 20_000), mk((3, 5), 60_000)
         self.lr = LogisticRegression(C=C, max_iter=400, solver="liblinear", random_state=seed)
 
-    def _rows(self, dialogs):
+    def _rows(self, dialogs: list[Dialog]):
         L, R, Cd, PS, dense, cands = [], [], [], [], [], []
         for d in dialogs:
             cs = generate_candidates(d)
@@ -43,19 +48,19 @@ class CharLRScorer:
                 cands.append(c)
         return L, R, Cd, PS, np.array(dense, dtype=np.float32), cands
 
-    def _X(self, parts, fit):
+    def _X(self, parts, fit: bool):
         L, R, Cd, PS, dense, _ = parts
         f = (lambda v, x: v.fit_transform(x)) if fit else (lambda v, x: v.transform(x))
         return sp.hstack([f(self.v_left, L), f(self.v_right, R), f(self.v_cand, Cd), 0.5 * f(self.v_ps, PS), sp.csr_matrix(dense)]).tocsr()
 
-    def fit(self, dialogs):
+    def fit(self, dialogs: list[Dialog]) -> "CharLRScorer":
         parts = self._rows(dialogs)
         tgt = {d.chat_id: d.target for d in dialogs}
         y = np.array([c.text == tgt[c.chat_id] for c in parts[5]], dtype=int)
         self.lr.fit(self._X(parts, True), y)
         return self
 
-    def predict(self, dialogs):
+    def predict(self, dialogs: list[Dialog]) -> pd.DataFrame:
         parts = self._rows(dialogs)
         if not parts[5]:
             return probs_frame([], [])
